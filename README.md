@@ -370,6 +370,29 @@ mypy src tests examples
 
 ---
 
+## Contributors
+
+Thanks goes to the people who contributed to **TraceReplay**:
+
+<table>
+  <tr>
+    <td align="center">
+      <a href="https://github.com/rakshithkumar608">
+        <img src="https://avatars.githubusercontent.com/u/193727516?v=4" width="80px;" alt="Rakshith Kumar B"/><br />
+        <sub><b>Rakshith Kumar B</b></sub>
+      </a>
+    </td>
+    <td align="center">
+      <a href="https://github.com/jayanthdr07">
+        <img src="https://avatars.githubusercontent.com/u/212353733?v=4" width="80px;" alt="Jayanth D R"/><br />
+        <sub><b>Jayanth D R</b></sub>
+      </a>
+    </td>
+  </tr>
+</table>
+
+---
+
 ## License
 
 This project is licensed under the [MIT License](LICENSE).
