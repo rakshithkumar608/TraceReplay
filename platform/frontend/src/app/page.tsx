@@ -119,14 +119,22 @@ export default function DashboardPage() {
           value={`$${(analytics?.estimated_cost_saved_usd || 0).toFixed(4)}`}
           subValue="USD"
           icon={DollarSign}
-          trend={{ value: "+100%", isPositive: true, label: "via local cache" }}
+          trend={{
+            value: `${analytics?.total_replays ?? 0}`,
+            isPositive: true,
+            label: "replayed sessions",
+          }}
           accentColor="emerald"
         />
         <MetricCard
           title="Replay Success Rate"
-          value={`${(analytics?.replay_success_rate || 100).toFixed(1)}%`}
+          value={`${(analytics?.replay_success_rate ?? 100).toFixed(1)}%`}
           icon={CheckCircle2}
-          trend={{ value: "0% flakiness", isPositive: true }}
+          trend={{
+            value: `${analytics?.total_interactions ?? 0}`,
+            isPositive: true,
+            label: "recorded interactions",
+          }}
           accentColor="indigo"
         />
         <MetricCard
@@ -152,9 +160,9 @@ export default function DashboardPage() {
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
             <LatencyChart
               data={(analytics?.top_models || []).map((m) => ({
-                provider: m.model,
-                liveMs: Math.round(analytics?.average_latency_ms || 0),
-                replayMs: 1.2,
+                model: m.model,
+                avgLatencyMs: Math.round(m.avg_latency_ms),
+                calls: m.total_calls,
               }))}
             />
             <ModelDistributionChart models={analytics?.top_models || []} />
