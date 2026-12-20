@@ -9,9 +9,11 @@ from __future__ import annotations
 import importlib.util
 import json
 import os
+import runpy
 import shutil
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.request
 import webbrowser
@@ -19,7 +21,11 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
+from tracereplay.auto_patch import auto_patched_providers
+from tracereplay.config import TraceReplayConfig
+from tracereplay.core.session import session as tracereplay_session
 from tracereplay.guardrails.pricing import calculate_token_cost
+from tracereplay.models import Interaction, ReplayMode
 from tracereplay.semantic.similarity import calculate_semantic_similarity
 
 _STARTER_CONFIG_TEMPLATE = """\
@@ -215,7 +221,7 @@ def _extract_tool_names(response: dict[str, Any]) -> list[str]:
     return names
 
 
-def _resolve_fixture_path(ref: str, fixtures_dir: str) -> Path | None:
+def resolve_fixture_path(ref: str, fixtures_dir: str) -> Path | None:
     """Resolve a fixture reference as a direct path or name under fixtures_dir."""
     direct = Path(ref)
     if direct.exists() and direct.is_file():
@@ -228,7 +234,7 @@ def _resolve_fixture_path(ref: str, fixtures_dir: str) -> Path | None:
     return None
 
 
-def _load_session_summary(path: Path) -> SessionSummary:
+def load_session_summary(path: Path) -> SessionSummary:
     """Parse a fixture JSON file (SDK v1.0 or flat format) into a SessionSummary."""
     with open(path, encoding="utf-8") as f:
         data = json.load(f)
@@ -297,29 +303,22 @@ def _load_session_summary(path: Path) -> SessionSummary:
     )
 
 
-def diff_sessions(
+def compute_diff_payload(
     session_a: str,
     session_b: str,
     fixtures_dir: str = ".tracereplay/fixtures",
-    as_json: bool = False,
-) -> int:
-    """Compare two recorded fixtures step-by-step for tokens, cost, latency, and drift."""
-    path_a = _resolve_fixture_path(session_a, fixtures_dir)
-    path_b = _resolve_fixture_path(session_b, fixtures_dir)
+) -> dict[str, Any]:
+    """Compute structured diff metrics between two recorded fixtures."""
+    path_a = resolve_fixture_path(session_a, fixtures_dir)
+    path_b = resolve_fixture_path(session_b, fixtures_dir)
 
     if path_a is None:
-        print(f"Error: fixture not found: {session_a}", file=sys.stderr)
-        return 1
+        raise FileNotFoundError(f"fixture not found: {session_a}")
     if path_b is None:
-        print(f"Error: fixture not found: {session_b}", file=sys.stderr)
-        return 1
+        raise FileNotFoundError(f"fixture not found: {session_b}")
 
-    try:
-        sum_a = _load_session_summary(path_a)
-        sum_b = _load_session_summary(path_b)
-    except Exception as exc:
-        print(f"Error reading fixtures: {exc}", file=sys.stderr)
-        return 1
+    sum_a = load_session_summary(path_a)
+    sum_b = load_session_summary(path_b)
 
     step_diffs: list[dict[str, Any]] = []
     max_steps = max(len(sum_a.steps), len(sum_b.steps))
@@ -353,7 +352,7 @@ def diff_sessions(
         elif sb:
             step_diffs.append({"step": i, "status": "added", "model_b": sb.model})
 
-    payload: dict[str, Any] = {
+    return {
         "session_a": {k: v for k, v in asdict(sum_a).items() if k != "steps"},
         "session_b": {k: v for k, v in asdict(sum_b).items() if k != "steps"},
         "deltas": {
@@ -365,33 +364,53 @@ def diff_sessions(
         "step_diffs": step_diffs,
     }
 
+
+def diff_sessions(
+    session_a: str,
+    session_b: str,
+    fixtures_dir: str = ".tracereplay/fixtures",
+    as_json: bool = False,
+) -> int:
+    """Compare two recorded fixtures step-by-step for tokens, cost, latency, and drift."""
+    try:
+        payload = compute_diff_payload(session_a, session_b, fixtures_dir=fixtures_dir)
+    except FileNotFoundError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return 1
+    except Exception as exc:
+        print(f"Error reading fixtures: {exc}", file=sys.stderr)
+        return 1
+
     if as_json:
         print(json.dumps(payload, indent=2))
         return 0
 
+    sess_a = payload["session_a"]
+    sess_b = payload["session_b"]
     deltas = payload["deltas"]
+    step_diffs = payload["step_diffs"]
     print("TraceReplay Session Diff")
     print("=" * 65)
-    print(f"  Baseline (A):  {sum_a.name} ({sum_a.path})")
-    print(f"  Candidate (B): {sum_b.name} ({sum_b.path})")
+    print(f"  Baseline (A):  {sess_a['name']} ({sess_a['path']})")
+    print(f"  Candidate (B): {sess_b['name']} ({sess_b['path']})")
     print("-" * 65)
     print(f"  {'Metric':<18} | {'A':>12} | {'B':>12} | {'Delta':>12}")
     print("-" * 65)
     print(
-        f"  {'Steps':<18} | {sum_a.total_steps:>12} | {sum_b.total_steps:>12} | "
+        f"  {'Steps':<18} | {sess_a['total_steps']:>12} | {sess_b['total_steps']:>12} | "
         f"{deltas['steps']:>+12}"
     )
     print(
-        f"  {'Tokens':<18} | {sum_a.total_tokens:>12,} | {sum_b.total_tokens:>12,} | "
+        f"  {'Tokens':<18} | {sess_a['total_tokens']:>12,} | {sess_b['total_tokens']:>12,} | "
         f"{deltas['tokens']:>+12,}"
     )
     print(
-        f"  {'Cost (USD)':<18} | ${sum_a.total_cost_usd:>11.5f} | ${sum_b.total_cost_usd:>11.5f} | "
-        f"{deltas['cost_usd']:>+12.5f}"
+        f"  {'Cost (USD)':<18} | ${sess_a['total_cost_usd']:>11.5f} | "
+        f"${sess_b['total_cost_usd']:>11.5f} | {deltas['cost_usd']:>+12.5f}"
     )
     print(
-        f"  {'Latency (ms)':<18} | {sum_a.total_latency_ms:>12.1f} | "
-        f"{sum_b.total_latency_ms:>12.1f} | {deltas['latency_ms']:>+12.1f}"
+        f"  {'Latency (ms)':<18} | {sess_a['total_latency_ms']:>12.1f} | "
+        f"{sess_b['total_latency_ms']:>12.1f} | {deltas['latency_ms']:>+12.1f}"
     )
     print("-" * 65)
 
@@ -612,3 +631,117 @@ def launch_ui(
             except subprocess.TimeoutExpired:
                 proc.kill()
     return 0
+
+
+def _collect_session_interactions(sess: Any) -> list[Interaction]:
+    """Return recorded or replayed Interaction list from an active/completed session."""
+    if sess.recorder is not None and sess.recorder.interactions:
+        return list(sess.recorder.interactions)
+    if sess.replayer is not None and sess.replayer.replayed_interactions:
+        return list(sess.replayer.replayed_interactions)
+    return []
+
+
+def run_script(
+    target: str,
+    script_args: list[str] | None = None,
+    session_name: str | None = None,
+    mode: str | None = None,
+    fixtures_dir: str | None = None,
+    is_module: bool = False,
+    fork_at_step: int | None = None,
+    fork_session_name: str | None = None,
+    max_cost_usd: float | None = None,
+    max_tokens: int | None = None,
+) -> int:
+    """Execute a Python script or module with zero-code TraceReplay instrumentation."""
+    cfg = TraceReplayConfig.from_env()
+    if fixtures_dir is not None:
+        cfg = cfg.model_copy(update={"fixtures_dir": Path(fixtures_dir)})
+    eff_mode = ReplayMode(mode) if mode is not None else cfg.mode
+
+    if not is_module:
+        script_path = Path(target).resolve()
+        if not script_path.exists() or not script_path.is_file():
+            print(f"Error: script not found: {target}", file=sys.stderr)
+            return 1
+        eff_name = session_name or script_path.stem
+    else:
+        eff_name = session_name or target.replace(".", "_")
+
+    orig_argv = list(sys.argv)
+    orig_sys_path = list(sys.path)
+    passed_args = list(script_args or [])
+    if passed_args and passed_args[0] == "--":
+        passed_args = passed_args[1:]
+
+    elapsed_ms = 0.0
+    exit_code = 0
+
+    try:
+        with (
+            auto_patched_providers(),
+            tracereplay_session(
+                name=eff_name,
+                mode=eff_mode,
+                config=cfg,
+                fork_at_step=fork_at_step,
+                fork_session_name=fork_session_name,
+                max_cost_usd=max_cost_usd,
+                max_tokens=max_tokens,
+            ) as sess,
+        ):
+            start = time.perf_counter()
+            sys.argv = [target, *passed_args]
+            try:
+                if is_module:
+                    if "" not in sys.path:
+                        sys.path.insert(0, "")
+                    runpy.run_module(target, run_name="__main__", alter_sys=True)
+                else:
+                    script_dir = str(Path(target).resolve().parent)
+                    if script_dir not in sys.path:
+                        sys.path.insert(0, script_dir)
+                    runpy.run_path(str(Path(target).resolve()), run_name="__main__")
+            except SystemExit as exc:
+                raw_code = exc.code
+                if raw_code is None:
+                    exit_code = 0
+                elif isinstance(raw_code, int):
+                    exit_code = raw_code
+                else:
+                    print(raw_code, file=sys.stderr)
+                    exit_code = 1
+            finally:
+                elapsed_ms = (time.perf_counter() - start) * 1000.0
+    finally:
+        sys.argv = orig_argv
+        sys.path = orig_sys_path
+
+    interactions = _collect_session_interactions(sess)
+    total_tokens = sum(i.response.usage.total_tokens for i in interactions)
+    total_cost = 0.0
+    for inter in interactions:
+        est = inter.response.usage.estimated_cost_usd
+        if est is not None:
+            total_cost += est
+        else:
+            total_cost += calculate_token_cost(
+                inter.request.model,
+                inter.response.usage.prompt_tokens,
+                inter.response.usage.completion_tokens,
+            )
+
+    fixture_path = sess.storage.resolver.resolve(
+        sess.fork_session_name if sess.is_forked and sess.fork_session_name else sess.name
+    )
+    print("\nTraceReplay Flight Recorder Summary")
+    print("-" * 55)
+    print(f"  Session:       {sess.name} (mode={sess.mode.value})")
+    print(f"  LLM Calls:     {len(interactions)}")
+    print(f"  Total Tokens:  {total_tokens:,}")
+    print(f"  Est. Cost:     ${total_cost:.5f} USD")
+    print(f"  Elapsed Time:  {elapsed_ms:.1f} ms")
+    print(f"  Fixture:       {fixture_path}")
+    print("-" * 55)
+    return exit_code

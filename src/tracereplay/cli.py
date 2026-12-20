@@ -14,8 +14,15 @@ import sys
 from pathlib import Path
 
 from tracereplay import __version__
-from tracereplay.cli_commands import diff_sessions, init_project, launch_ui, sync_fixtures
+from tracereplay.cli_commands import (
+    diff_sessions,
+    init_project,
+    launch_ui,
+    run_script,
+    sync_fixtures,
+)
 from tracereplay.guardrails.pricing import calculate_token_cost
+from tracereplay.mcp_server import print_mcp_client_config, serve_mcp_stdio
 
 _ASCII_BANNER = "\n".join(
     [
@@ -284,6 +291,83 @@ def main() -> None:
         help="Force local filesystem mode (ignore Supabase env credentials)",
     )
 
+    # run (zero-code runner)
+    run_parser = subparsers.add_parser(
+        "run",
+        help="Run any Python script or module with zero-code TraceReplay instrumentation",
+    )
+    run_parser.add_argument(
+        "target",
+        help="Path to Python script (e.g. agent.py) or module name with -m",
+    )
+    run_parser.add_argument(
+        "script_args",
+        nargs=argparse.REMAINDER,
+        help="Optional arguments forwarded to the target script",
+    )
+    run_parser.add_argument(
+        "-m",
+        "--module",
+        action="store_true",
+        dest="is_module",
+        help="Run target as a Python module (like `python -m pkg.mod`)",
+    )
+    run_parser.add_argument(
+        "--name",
+        default=None,
+        help="Session fixture name (defaults to script stem or module name)",
+    )
+    run_parser.add_argument(
+        "--mode",
+        choices=["auto", "record", "replay", "passthrough"],
+        default=None,
+        help="Execution mode (defaults to .tracereplay.toml / env / auto)",
+    )
+    run_parser.add_argument(
+        "--dir",
+        default=None,
+        help="Custom fixtures directory",
+    )
+    run_parser.add_argument(
+        "--fork-at-step",
+        type=int,
+        default=None,
+        help="Replay steps 0..N-1 from disk, then fork into live recording at step N",
+    )
+    run_parser.add_argument(
+        "--fork-name",
+        default=None,
+        help="Output session name when --fork-at-step triggers",
+    )
+    run_parser.add_argument(
+        "--max-cost",
+        type=float,
+        default=None,
+        help="Abort execution if estimated cost exceeds this USD budget",
+    )
+    run_parser.add_argument(
+        "--max-tokens",
+        type=int,
+        default=None,
+        help="Abort execution if total tokens exceed this limit",
+    )
+
+    # mcp
+    mcp_parser = subparsers.add_parser(
+        "mcp",
+        help="Start the TraceReplay MCP stdio server for AI IDEs (Antigravity, Cursor, Claude)",
+    )
+    mcp_parser.add_argument(
+        "--dir",
+        default=".tracereplay/fixtures",
+        help="Default fixtures directory served by MCP tools (default: .tracereplay/fixtures)",
+    )
+    mcp_parser.add_argument(
+        "--print-config",
+        action="store_true",
+        help="Print ready-to-paste MCP server JSON config instead of starting stdio loop",
+    )
+
     args = parser.parse_args()
 
     if args.command == "banner":
@@ -330,16 +414,38 @@ def main() -> None:
         )
         if code != 0:
             raise SystemExit(code)
+    elif args.command == "run":
+        code = run_script(
+            target=args.target,
+            script_args=args.script_args,
+            session_name=args.name,
+            mode=args.mode,
+            fixtures_dir=args.dir,
+            is_module=args.is_module,
+            fork_at_step=args.fork_at_step,
+            fork_session_name=args.fork_name,
+            max_cost_usd=args.max_cost,
+            max_tokens=args.max_tokens,
+        )
+        if code != 0:
+            raise SystemExit(code)
+    elif args.command == "mcp":
+        if args.print_config:
+            print_mcp_client_config(fixtures_dir=args.dir)
+        else:
+            serve_mcp_stdio(default_fixtures_dir=args.dir)
     else:
         # Default behavior when invoked without arguments: display banner & quickstart
         print_banner()
         print("Usage:")
+        print("  tracereplay run app.py   Run any AI script with zero code changes")
+        print("  tracereplay mcp          Start MCP server for AI IDEs (--print-config)")
         print("  tracereplay init         Set up .tracereplay.toml and fixtures folder")
         print("  tracereplay check        Check provider SDKs and environment API keys")
         print("  tracereplay stats        View recorded tokens, interactions, and $ savings")
         print("  tracereplay diff A B     Compare two recorded sessions step-by-step")
         print("  tracereplay sync         Upload local fixtures to the Platform backend")
-        print("  tracereplay ui           Launch the local visual dashboard")
+        print("  tracereplay ui --local   Launch the local visual dashboard")
         print("  tracereplay --help       Show full CLI options")
         print("  pytest -v                Run test suite with deterministic replay\n")
 

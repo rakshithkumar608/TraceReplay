@@ -8,6 +8,12 @@ from __future__ import annotations
 
 from tracereplay import chaos, clock, guardrails, semantic
 from tracereplay.agent import AgentStep, AgentStepType, AgentTracker, record_tool
+from tracereplay.auto_patch import (
+    auto_patched_providers,
+    install_auto_patch,
+    patch_client_class,
+    uninstall_auto_patch,
+)
 from tracereplay.chaos import ChaosConfig, ChaosEngine, Fault, FaultType
 from tracereplay.clock import (
     ClockConfig,
@@ -135,6 +141,10 @@ __all__ = [
     # Providers & Patching
     "patch",
     "unpatch",
+    "auto_patched_providers",
+    "install_auto_patch",
+    "uninstall_auto_patch",
+    "patch_client_class",
     "BaseProviderAdapter",
     "OpenAIAdapter",
     "AnthropicAdapter",
