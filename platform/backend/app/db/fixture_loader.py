@@ -1,5 +1,3 @@
-
-
 from __future__ import annotations
 
 import contextlib
@@ -91,7 +89,8 @@ def _parse_interaction(
         raw_latency = inter.get("duration_ms")
     latency_ms = float(raw_latency) if raw_latency is not None else 0.0
 
-    step_index = int(inter.get("step_index") if "step_index" in inter else inter.get("index", idx))
+    raw_step = inter.get("step_index") if "step_index" in inter else inter.get("index", idx)
+    step_index = int(raw_step) if raw_step is not None else idx
 
     raw_ts = inter.get("timestamp") or inter.get("created_at")
     created_at = session_created_at
