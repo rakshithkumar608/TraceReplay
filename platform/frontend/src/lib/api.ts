@@ -88,6 +88,7 @@ export const api = {
   getSessions: async (params: SessionFilterParams = {}): Promise<TestSession[]> => {
     const searchParams = new URLSearchParams();
     if (params.project_id) searchParams.append("project_id", params.project_id);
+    if (params.status) searchParams.append("status", params.status);
     if (params.mode) searchParams.append("mode", params.mode);
     if (params.limit) searchParams.append("limit", params.limit.toString());
     if (params.offset) searchParams.append("offset", params.offset.toString());

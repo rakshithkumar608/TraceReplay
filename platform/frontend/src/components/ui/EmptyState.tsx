@@ -29,11 +29,11 @@ export function EmptyState({
         <div className="space-y-2 text-zinc-300">
           <p className="text-zinc-500"># 1. Record your pytest test suite</p>
           <p className="text-emerald-400 bg-emerald-950/30 p-2 rounded border border-emerald-800/30">
-            pytest -v --trace-record
+            pytest -v --tracereplay-mode=record
           </p>
-          <p className="text-zinc-500 pt-2"># 2. Or sync existing local fixtures to the cloud</p>
+          <p className="text-zinc-500 pt-2"># 2. Inspect recorded fixture tokens and savings</p>
           <p className="text-indigo-400 bg-indigo-950/30 p-2 rounded border border-indigo-800/30">
-            tracereplay sync
+            tracereplay stats
           </p>
         </div>
       </div>

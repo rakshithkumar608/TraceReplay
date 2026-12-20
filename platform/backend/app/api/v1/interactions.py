@@ -2,14 +2,13 @@
 
 from __future__ import annotations
 
-import json
-from datetime import datetime, timezone
-from uuid import UUID, uuid4
+from uuid import UUID
 
 from fastapi import APIRouter, HTTPException, Query, status
 
 from ...config import get_settings
 from ...db.client import extract_records, get_supabase_client
+from ...db.fixture_loader import load_local_fixtures
 from ...db.models import InteractionRead
 
 router = APIRouter(prefix="/interactions", tags=["Interactions"])
@@ -28,42 +27,10 @@ def list_interactions(
         fixtures_path = settings.get_resolved_fixtures_dir()
         interactions: list[InteractionRead] = []
 
-        if not fixtures_path.exists():
-            return interactions
-
-        for fixture_file in fixtures_path.glob("*.json"):
-            try:
-                with open(fixture_file, encoding="utf-8") as f:
-                    data = json.load(f)
-
-                curr_sid_raw = data.get("session_id")
-                try:
-                    curr_sid = UUID(curr_sid_raw) if curr_sid_raw else uuid4()
-                except ValueError:
-                    curr_sid = uuid4()
-
-                if session_id and curr_sid != session_id:
-                    continue
-
-                for idx, inter in enumerate(data.get("interactions", [])):
-                    interactions.append(
-                        InteractionRead(
-                            id=uuid4(),
-                            session_id=curr_sid,
-                            step_index=inter.get("step_index", idx),
-                            provider=inter.get("provider", "openai"),
-                            model=inter.get("model", "gpt-4o"),
-                            prompt_tokens=inter.get("prompt_tokens", 0),
-                            completion_tokens=inter.get("completion_tokens", 0),
-                            cost_usd=inter.get("cost_usd", 0.0),
-                            latency_ms=inter.get("latency_ms", 0.0),
-                            request_payload=inter.get("request", {}),
-                            response_payload=inter.get("response", {}),
-                            created_at=datetime.now(timezone.utc),
-                        )
-                    )
-            except Exception:
+        for session, sess_interactions in load_local_fixtures(fixtures_path):
+            if session_id and session.id != session_id:
                 continue
+            interactions.extend(sess_interactions)
 
         return interactions[offset : offset + limit]
 
@@ -89,6 +56,11 @@ def get_interaction(interaction_id: UUID) -> InteractionRead:
     settings = get_settings()
 
     if settings.is_local_mode:
+        fixtures_path = settings.get_resolved_fixtures_dir()
+        for _, sess_interactions in load_local_fixtures(fixtures_path):
+            for inter in sess_interactions:
+                if inter.id == interaction_id:
+                    return inter
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=f"Interaction '{interaction_id}' not found in local mode",

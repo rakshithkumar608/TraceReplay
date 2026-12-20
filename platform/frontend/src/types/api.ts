@@ -4,13 +4,14 @@ export type SessionMode = "record" | "replay" | "auto" | "passthrough";
 
 export interface DatabaseHealth {
   mode: "cloud" | "local";
-  status: "connected" | "disconnected" | "healthy";
-  provider: "supabase_postgresql" | "filesystem";
+  status: "connected" | "disconnected" | "healthy" | "degraded" | "unhealthy";
+  provider?: "supabase_postgresql" | "filesystem";
   url?: string;
-  query_success: boolean;
+  query_success?: boolean;
   rows_returned?: number;
-  discovered_fixtures_count?: number;
-  fixtures_directory?: string;
+  fixtures_found?: number;
+  fixtures_dir?: string;
+  error?: string;
 }
 
 
@@ -107,15 +108,17 @@ export interface Interaction {
 export interface ModelUsageStat {
   model: string;
   provider: string;
-  count: number;
+  total_calls: number;
   total_tokens: number;
   total_cost_usd: number;
+  avg_latency_ms: number;
 }
 
 export interface LatencyDistribution {
   p50_ms: number;
   p90_ms: number;
   p99_ms: number;
+  avg_ms: number;
 }
 
 
@@ -134,7 +137,7 @@ export interface AnalyticsOverview {
 
 export interface SessionFilterParams {
   project_id?: string;
-  session?: SessionStatus;
+  status?: SessionStatus;
   mode?: string;
   search?: string;
   limit?: number;
