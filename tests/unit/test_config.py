@@ -73,3 +73,28 @@ def test_invalid_env_mode_raises_configuration_error(monkeypatch: pytest.MonkeyP
     monkeypatch.setenv("TRACEREPLAY_MODE", "super_magic_mode")
     with pytest.raises(ConfigurationError, match="Invalid TRACEREPLAY_MODE"):
         TraceReplayConfig.from_env()
+
+
+def test_config_loads_dot_tracereplay_toml_and_env_overrides(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Verify .tracereplay.toml is loaded automatically and env vars take precedence."""
+    toml_file = tmp_path / ".tracereplay.toml"
+    toml_file.write_text(
+        '[tracereplay]\nmode = "replay"\nfixtures_dir = "custom_dir"\n'
+        "semantic_matching = true\nsemantic_threshold = 0.91\n",
+        encoding="utf-8",
+    )
+    monkeypatch.delenv("TRACEREPLAY_MODE", raising=False)
+    monkeypatch.delenv("TRACEREPLAY_DIR", raising=False)
+    monkeypatch.delenv("TRACEREPLAY_SEMANTIC_MATCHING", raising=False)
+
+    cfg = TraceReplayConfig.from_env(start_dir=tmp_path)
+    assert cfg.mode == ReplayMode.REPLAY
+    assert cfg.fixtures_dir == Path("custom_dir")
+    assert cfg.semantic_matching is True
+    assert cfg.semantic_threshold == pytest.approx(0.91)
+
+    monkeypatch.setenv("TRACEREPLAY_MODE", "record")
+    cfg_override = TraceReplayConfig.from_env(start_dir=tmp_path)
+    assert cfg_override.mode == ReplayMode.RECORD

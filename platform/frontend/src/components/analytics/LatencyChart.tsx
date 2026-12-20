@@ -9,13 +9,12 @@ import {
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
-  Legend,
 } from "recharts";
 
 interface LatencyData {
-  provider: string;
-  liveMs: number;
-  replayMs: number;
+  model: string;
+  avgLatencyMs: number;
+  calls: number;
 }
 
 interface LatencyChartProps {
@@ -35,10 +34,10 @@ export function LatencyChart({ data }: LatencyChartProps) {
     <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-5 shadow-lg">
       <div className="mb-4">
         <h4 className="text-sm font-semibold text-zinc-200">
-          Live vs. Replay Latency Comparison (ms)
+          Average Recorded Latency by Model (ms)
         </h4>
         <p className="text-xs text-zinc-400 mt-0.5">
-          Near-zero millisecond playback speeds enabled by local fixture caching
+          Measured provider latency across recorded session interactions
         </p>
       </div>
 
@@ -46,7 +45,7 @@ export function LatencyChart({ data }: LatencyChartProps) {
         <ResponsiveContainer width="100%" height="100%">
           <BarChart data={data} margin={{ top: 10, right: 10, left: -20, bottom: 0 }}>
             <CartesianGrid strokeDasharray="3 3" stroke="#27272a" vertical={false} />
-            <XAxis dataKey="provider" stroke="#71717a" fontSize={11} fontStyle="mono" />
+            <XAxis dataKey="model" stroke="#71717a" fontSize={11} fontStyle="mono" />
             <YAxis stroke="#71717a" fontSize={11} fontStyle="mono" />
             <Tooltip
               contentStyle={{
@@ -57,9 +56,7 @@ export function LatencyChart({ data }: LatencyChartProps) {
                 fontFamily: "monospace",
               }}
             />
-            <Legend wrapperStyle={{ fontSize: "12px", paddingTop: "10px" }} />
-            <Bar dataKey="liveMs" name="Live Provider (ms)" fill="#6366f1" radius={[4, 4, 0, 0]} />
-            <Bar dataKey="replayMs" name="TraceReplay (ms)" fill="#10b981" radius={[4, 4, 0, 0]} />
+            <Bar dataKey="avgLatencyMs" name="Avg Latency (ms)" fill="#6366f1" radius={[4, 4, 0, 0]} />
           </BarChart>
         </ResponsiveContainer>
       </div>

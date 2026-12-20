@@ -14,6 +14,7 @@ import sys
 from pathlib import Path
 
 from tracereplay import __version__
+from tracereplay.cli_commands import diff_sessions, init_project, launch_ui, sync_fixtures
 from tracereplay.guardrails.pricing import calculate_token_cost
 
 _ASCII_BANNER = "\n".join(
@@ -176,6 +177,113 @@ def main() -> None:
         help="Path to fixtures directory (default: .tracereplay/fixtures)",
     )
 
+    # init
+    init_parser = subparsers.add_parser(
+        "init", help="Initialize a workspace with TraceReplay config and fixtures folder"
+    )
+    init_parser.add_argument(
+        "--dir",
+        default=".",
+        help="Target project directory (default: current directory)",
+    )
+    init_parser.add_argument(
+        "--fixtures-dir",
+        default=".tracereplay/fixtures",
+        help="Fixtures directory relative to project root",
+    )
+    init_parser.add_argument(
+        "--mode",
+        choices=["auto", "record", "replay", "passthrough"],
+        default="auto",
+        help="Default TraceReplay mode in .tracereplay.toml",
+    )
+    init_parser.add_argument(
+        "--example",
+        action="store_true",
+        help="Create a starter pytest file at tests/test_tracereplay_starter.py",
+    )
+    init_parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Overwrite existing .tracereplay.toml or starter test file",
+    )
+
+    # diff
+    diff_parser = subparsers.add_parser(
+        "diff", help="Compare two recorded sessions (tokens, cost, latency, semantic drift)"
+    )
+    diff_parser.add_argument("session_a", help="Baseline fixture path or name")
+    diff_parser.add_argument("session_b", help="Candidate fixture path or name")
+    diff_parser.add_argument(
+        "--dir",
+        default=".tracereplay/fixtures",
+        help="Fixtures directory for resolving names (default: .tracereplay/fixtures)",
+    )
+    diff_parser.add_argument(
+        "--json",
+        action="store_true",
+        dest="as_json",
+        help="Output structured JSON diff for CI/scripts",
+    )
+
+    # sync
+    sync_parser = subparsers.add_parser(
+        "sync", help="Upload local fixtures to the TraceReplay Platform backend"
+    )
+    sync_parser.add_argument(
+        "--dir",
+        default=".tracereplay/fixtures",
+        help="Path to local fixtures directory (default: .tracereplay/fixtures)",
+    )
+    sync_parser.add_argument(
+        "--url",
+        default="http://localhost:8000/api/v1",
+        help="TraceReplay Platform API base URL (default: http://localhost:8000/api/v1)",
+    )
+    sync_parser.add_argument(
+        "--project",
+        default="default-project",
+        help="Target project slug (default: default-project)",
+    )
+    sync_parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview what would be synced without sending network requests",
+    )
+
+    # ui
+    ui_parser = subparsers.add_parser(
+        "ui", help="Start the local TraceReplay web dashboard (backend + frontend)"
+    )
+    ui_parser.add_argument(
+        "--backend-port",
+        type=int,
+        default=8000,
+        help="FastAPI backend port (default: 8000)",
+    )
+    ui_parser.add_argument(
+        "--frontend-port",
+        type=int,
+        default=3000,
+        help="Next.js dashboard port (default: 3000)",
+    )
+    ui_parser.add_argument(
+        "--no-browser",
+        action="store_true",
+        help="Do not automatically open the browser",
+    )
+    ui_parser.add_argument(
+        "--platform-dir",
+        default="platform",
+        help="Path to platform/ directory (default: platform)",
+    )
+    ui_parser.add_argument(
+        "--local",
+        action="store_true",
+        dest="local_only",
+        help="Force local filesystem mode (ignore Supabase env credentials)",
+    )
+
     args = parser.parse_args()
 
     if args.command == "banner":
@@ -184,12 +292,54 @@ def main() -> None:
         check_providers()
     elif args.command == "stats":
         print_stats(fixtures_dir=args.dir)
+    elif args.command == "init":
+        code = init_project(
+            project_dir=args.dir,
+            fixtures_dir=args.fixtures_dir,
+            mode=args.mode,
+            with_example=args.example,
+            force=args.force,
+        )
+        if code != 0:
+            raise SystemExit(code)
+    elif args.command == "diff":
+        code = diff_sessions(
+            session_a=args.session_a,
+            session_b=args.session_b,
+            fixtures_dir=args.dir,
+            as_json=args.as_json,
+        )
+        if code != 0:
+            raise SystemExit(code)
+    elif args.command == "sync":
+        code = sync_fixtures(
+            fixtures_dir=args.dir,
+            api_url=args.url,
+            project_slug=args.project,
+            dry_run=args.dry_run,
+        )
+        if code != 0:
+            raise SystemExit(code)
+    elif args.command == "ui":
+        code = launch_ui(
+            backend_port=args.backend_port,
+            frontend_port=args.frontend_port,
+            no_browser=args.no_browser,
+            platform_dir=args.platform_dir,
+            local_only=args.local_only,
+        )
+        if code != 0:
+            raise SystemExit(code)
     else:
         # Default behavior when invoked without arguments: display banner & quickstart
         print_banner()
         print("Usage:")
+        print("  tracereplay init         Set up .tracereplay.toml and fixtures folder")
         print("  tracereplay check        Check provider SDKs and environment API keys")
         print("  tracereplay stats        View recorded tokens, interactions, and $ savings")
+        print("  tracereplay diff A B     Compare two recorded sessions step-by-step")
+        print("  tracereplay sync         Upload local fixtures to the Platform backend")
+        print("  tracereplay ui           Launch the local visual dashboard")
         print("  tracereplay --help       Show full CLI options")
         print("  pytest -v                Run test suite with deterministic replay\n")
 

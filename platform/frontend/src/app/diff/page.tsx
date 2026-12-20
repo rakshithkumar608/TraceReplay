@@ -3,7 +3,7 @@
 import React, { Suspense, useEffect, useState } from "react";
 import { GitCompare, Sliders, RefreshCw, FileText, CheckCircle2, AlertTriangle } from "lucide-react";
 import { api } from "@/lib/api";
-import { TestSession } from "@/types/api";
+import { Interaction, TestSession } from "@/types/api";
 import { SemanticDiffViewer } from "@/components/diff/SemanticDiffViewer";
 
 function calculateSimilarity(str1: string, str2: string): number {
@@ -24,48 +24,44 @@ function calculateSimilarity(str1: string, str2: string): number {
   return union === 0 ? 1.0 : intersection / union;
 }
 
+function formatSessionInteractions(session: TestSession, interactions: Interaction[]): string {
+  return JSON.stringify(
+    {
+      session_name: session.session_name,
+      mode: session.mode,
+      status: session.status,
+      total_tokens: session.total_tokens,
+      total_cost_usd: session.total_cost_usd,
+      interactions: interactions.map((inter) => ({
+        step_index: inter.step_index,
+        provider: inter.provider,
+        model: inter.model,
+        prompt_tokens: inter.prompt_tokens,
+        completion_tokens: inter.completion_tokens,
+        latency_ms: inter.latency_ms,
+        response: inter.response_payload,
+      })),
+    },
+    null,
+    2
+  );
+}
+
 function DiffContent() {
   const [sessions, setSessions] = useState<TestSession[]>([]);
   const [loading, setLoading] = useState(true);
-  const [selectedSessionId, setSelectedSessionId] = useState<string>("");
+  const [loadingPair, setLoadingPair] = useState(false);
+  const [sessionAId, setSessionAId] = useState<string>("");
+  const [sessionBId, setSessionBId] = useState<string>("");
   const [threshold, setThreshold] = useState<number>(0.85);
 
-  const [expectedText, setExpectedText] = useState<string>(
-    JSON.stringify(
-      {
-        status: "success",
-        model: "gemini-1.5-pro",
-        result: {
-          intent: "customer_support",
-          sentiment: "positive",
-          suggested_response: "Thank you for reaching out! We have processed your order #9421 and it is in transit.",
-        },
-      },
-      null,
-      2
-    )
-  );
-
-  const [actualText, setActualText] = useState<string>(
-    JSON.stringify(
-      {
-        status: "success",
-        model: "gemini-1.5-pro",
-        result: {
-          intent: "customer_support",
-          sentiment: "neutral",
-          suggested_response: "Thanks for reaching out! Your order #9421 is confirmed and currently in transit.",
-        },
-      },
-      null,
-      2
-    )
-  );
+  const [expectedText, setExpectedText] = useState<string>("");
+  const [actualText, setActualText] = useState<string>("");
 
   useEffect(() => {
     let ignore = false;
     api
-      .getSessions({ limit: 10 })
+      .getSessions({ limit: 50 })
       .then((data) => {
         if (!ignore) {
           setSessions(data);
@@ -84,43 +80,34 @@ function DiffContent() {
     };
   }, []);
 
-  const similarityScore = calculateSimilarity(expectedText, actualText);
-  const isPassing = similarityScore >= threshold;
+  const loadSessionIntoSide = async (sessionId: string, side: "a" | "b") => {
+    if (side === "a") setSessionAId(sessionId);
+    else setSessionBId(sessionId);
 
-  const handleSelectSession = (sessionId: string) => {
-    setSelectedSessionId(sessionId);
+    if (!sessionId) {
+      if (side === "a") setExpectedText("");
+      else setActualText("");
+      return;
+    }
+
     const session = sessions.find((s) => s.id === sessionId);
-    if (session) {
-      setExpectedText(
-        JSON.stringify(
-          {
-            session_name: session.session_name,
-            mode: session.mode,
-            status: session.status,
-            total_tokens: session.total_tokens,
-            expected_behavior: "Deterministic baseline recorded by TraceReplay SDK",
-            metadata: session.metadata,
-          },
-          null,
-          2
-        )
-      );
-      setActualText(
-        JSON.stringify(
-          {
-            session_name: session.session_name,
-            mode: "replay",
-            status: session.status,
-            total_tokens: session.total_tokens,
-            replayed_result: "Cache hit from local fixture storage",
-            metadata: session.metadata,
-          },
-          null,
-          2
-        )
-      );
+    if (!session) return;
+
+    try {
+      setLoadingPair(true);
+      const interactions = await api.getInteractions(sessionId);
+      const formatted = formatSessionInteractions(session, interactions);
+      if (side === "a") setExpectedText(formatted);
+      else setActualText(formatted);
+    } catch (err) {
+      console.error("Failed to load session interactions:", err);
+    } finally {
+      setLoadingPair(false);
     }
   };
+
+  const similarityScore = calculateSimilarity(expectedText, actualText);
+  const isPassing = similarityScore >= threshold;
 
   return (
     <div className="space-y-8">
@@ -136,12 +123,11 @@ function DiffContent() {
             </h1>
           </div>
           <p className="text-xs text-zinc-400 mt-1">
-            Compare expected baseline fixtures against live replayed outputs with threshold-based drift detection
+            Compare two recorded sessions or paste outputs directly to inspect semantic drift
           </p>
         </div>
 
         <div className="flex items-center gap-3">
-          {/* Similarity score pill */}
           <div
             className={`flex items-center gap-2 rounded-full border px-3.5 py-1.5 font-mono text-xs font-semibold ${
               isPassing
@@ -162,31 +148,49 @@ function DiffContent() {
         </div>
       </div>
 
-      {/* Control Panel: Session Picker & Threshold Slider */}
+      {/* Control Panel: Session A & B Pickers + Threshold Slider */}
       <div className="grid grid-cols-1 md:grid-cols-12 gap-4 rounded-xl border border-zinc-800 bg-zinc-900/60 p-4">
-        {/* Load From Session */}
-        <div className="md:col-span-7 flex flex-col justify-center">
+        <div className="md:col-span-4 flex flex-col justify-center">
           <label className="block text-xs font-mono text-zinc-400 mb-1.5 flex items-center gap-1.5">
             <FileText className="h-3.5 w-3.5 text-indigo-400" />
-            <span>Load Data from Recorded Test Session</span>
+            <span>Baseline Session (A)</span>
           </label>
           <select
-            value={selectedSessionId}
-            onChange={(e) => handleSelectSession(e.target.value)}
-            disabled={loading}
+            value={sessionAId}
+            onChange={(e) => loadSessionIntoSide(e.target.value, "a")}
+            disabled={loading || loadingPair}
             className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs font-mono text-zinc-200 focus:border-indigo-500 focus:outline-none"
           >
-            <option value="">-- Choose a session or edit text manually below --</option>
+            <option value="">-- Select baseline session --</option>
             {sessions.map((s) => (
               <option key={s.id} value={s.id}>
-                {s.session_name} ({s.mode} - {s.status})
+                {s.session_name} ({s.total_interactions} steps)
               </option>
             ))}
           </select>
         </div>
 
-        {/* Threshold Slider */}
-        <div className="md:col-span-5 flex flex-col justify-center">
+        <div className="md:col-span-4 flex flex-col justify-center">
+          <label className="block text-xs font-mono text-zinc-400 mb-1.5 flex items-center gap-1.5">
+            <FileText className="h-3.5 w-3.5 text-emerald-400" />
+            <span>Candidate Session (B)</span>
+          </label>
+          <select
+            value={sessionBId}
+            onChange={(e) => loadSessionIntoSide(e.target.value, "b")}
+            disabled={loading || loadingPair}
+            className="w-full rounded-lg border border-zinc-800 bg-zinc-950 px-3 py-2 text-xs font-mono text-zinc-200 focus:border-indigo-500 focus:outline-none"
+          >
+            <option value="">-- Select candidate session --</option>
+            {sessions.map((s) => (
+              <option key={s.id} value={s.id}>
+                {s.session_name} ({s.total_interactions} steps)
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="md:col-span-4 flex flex-col justify-center">
           <div className="flex items-center justify-between text-xs font-mono mb-1.5">
             <span className="text-zinc-400 flex items-center gap-1.5">
               <Sliders className="h-3.5 w-3.5 text-indigo-400" />
@@ -210,11 +214,10 @@ function DiffContent() {
 
       {/* Editable Inputs Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {/* Expected Input */}
         <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-4">
           <div className="flex items-center justify-between pb-2 border-b border-zinc-800 mb-3">
             <span className="font-mono text-xs font-semibold text-zinc-300">
-              Recorded Baseline Fixture (Expected)
+              Baseline Payload (A)
             </span>
             <span className="rounded bg-zinc-800 px-2 py-0.5 text-[10px] font-mono text-zinc-400">
               JSON / Text
@@ -225,15 +228,14 @@ function DiffContent() {
             onChange={(e) => setExpectedText(e.target.value)}
             rows={10}
             className="w-full rounded-lg border border-zinc-800/80 bg-zinc-950 p-3 font-mono text-xs text-zinc-200 leading-relaxed focus:border-indigo-500 focus:outline-none"
-            placeholder="Paste expected baseline output..."
+            placeholder="Select Session A above or paste baseline JSON / text..."
           />
         </div>
 
-        {/* Actual Input */}
         <div className="rounded-xl border border-zinc-800 bg-zinc-900/50 p-4">
           <div className="flex items-center justify-between pb-2 border-b border-zinc-800 mb-3">
             <span className="font-mono text-xs font-semibold text-zinc-300">
-              Replayed Response (Actual)
+              Candidate Payload (B)
             </span>
             <span className="rounded bg-indigo-950 text-indigo-300 border border-indigo-800/80 px-2 py-0.5 text-[10px] font-mono">
               JSON / Text
@@ -244,7 +246,7 @@ function DiffContent() {
             onChange={(e) => setActualText(e.target.value)}
             rows={10}
             className="w-full rounded-lg border border-zinc-800/80 bg-zinc-950 p-3 font-mono text-xs text-zinc-200 leading-relaxed focus:border-indigo-500 focus:outline-none"
-            placeholder="Paste actual replayed output..."
+            placeholder="Select Session B above or paste candidate JSON / text..."
           />
         </div>
       </div>
@@ -274,4 +276,3 @@ export default function DiffPage() {
     </Suspense>
   );
 }
-
