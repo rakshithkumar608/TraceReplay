@@ -11,6 +11,7 @@ from fastapi import APIRouter, HTTPException, Query, status
 
 from ...config import get_settings
 from ...db.client import extract_records, get_supabase_admin_client, get_supabase_client
+from ...db.fixture_loader import load_local_fixtures
 from ...db.models import (
     FixtureSyncRequest,
     FixtureSyncResponse,
@@ -24,57 +25,7 @@ router = APIRouter(prefix="/sessions", tags=["Sessions"])
 
 def _load_local_sessions(fixtures_dir: Path) -> list[TestSessionRead]:
     """Parse real fixture JSON files from local disk into TestSessionRead models."""
-    sessions: list[TestSessionRead] = []
-    if not fixtures_dir.exists():
-        return sessions
-
-    for fixture_file in fixtures_dir.glob("*.json"):
-        try:
-            with open(fixture_file, encoding="utf-8") as f:
-                data = json.load(f)
-
-            created_raw = data.get("created_at")
-            if created_raw:
-                try:
-                    dt = datetime.fromisoformat(created_raw.replace("Z", "+00:00"))
-                except ValueError:
-                    dt = datetime.now(timezone.utc)
-            else:
-                dt = datetime.now(timezone.utc)
-
-            session_id_raw = data.get("session_id")
-            try:
-                sid = UUID(session_id_raw) if session_id_raw else uuid4()
-            except ValueError:
-                sid = uuid4()
-
-            interactions = data.get("interactions", [])
-            total_tokens = sum(
-                (item.get("prompt_tokens", 0) + item.get("completion_tokens", 0))
-                for item in interactions
-            )
-            total_cost = sum(item.get("cost_usd", 0.0) for item in interactions)
-            total_duration = sum(item.get("latency_ms", 0.0) for item in interactions)
-
-            session = TestSessionRead(
-                id=sid,
-                project_id=UUID("00000000-0000-0000-0000-000000000001"),
-                session_name=data.get("session_name", fixture_file.stem),
-                mode=data.get("mode", "replay"),
-                status=SessionStatusEnum.PASSED,
-                duration_ms=total_duration,
-                total_interactions=len(interactions),
-                total_tokens=total_tokens,
-                total_cost_usd=total_cost,
-                fixture_storage_path=str(fixture_file),
-                metadata=data.get("metadata", {}),
-                created_at=dt,
-            )
-            sessions.append(session)
-        except Exception:
-            continue
-
-    return sorted(sessions, key=lambda s: s.created_at, reverse=True)
+    return [session for session, _ in load_local_fixtures(fixtures_dir)]
 
 
 @router.get("", response_model=list[TestSessionRead], status_code=status.HTTP_200_OK)

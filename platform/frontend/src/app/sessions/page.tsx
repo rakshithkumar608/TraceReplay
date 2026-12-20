@@ -19,6 +19,7 @@ export default function SessionsPage() {
     try {
       setLoading(true);
       const data = await api.getSessions({
+        status: statusFilter || undefined,
         mode: modeFilter || undefined,
       });
       setSessions(data);
@@ -33,6 +34,7 @@ export default function SessionsPage() {
     let ignore = false;
     api
       .getSessions({
+        status: statusFilter || undefined,
         mode: modeFilter || undefined,
       })
       .then((data) => {

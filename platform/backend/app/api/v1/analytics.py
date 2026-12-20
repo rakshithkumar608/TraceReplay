@@ -2,26 +2,29 @@
 
 from __future__ import annotations
 
-import json
 from collections import defaultdict
+from pathlib import Path
 from typing import Any
 
 from fastapi import APIRouter, HTTPException, status
 
 from ...config import get_settings
 from ...db.client import extract_records, get_supabase_client
+from ...db.fixture_loader import load_local_fixtures
 from ...db.models import AnalyticsOverviewRead, LatencyDistributionStat, ModelUsageStat
 
 router = APIRouter(prefix="/analytics", tags=["Analytics"])
 
 
-def _calculate_local_analytics(fixtures_dir: Any) -> AnalyticsOverviewRead:
+def _calculate_local_analytics(fixtures_dir: Path) -> AnalyticsOverviewRead:
     """Compute real analytics aggregates by parsing recording fixtures on disk."""
-    total_sessions = 0
+    parsed = load_local_fixtures(fixtures_dir)
+    total_sessions = len(parsed)
     total_interactions = 0
     total_replays = 0
     total_tokens = 0
     total_cost_usd = 0.0
+    passed_sessions = 0
     latencies: list[float] = []
     model_stats: dict[str, dict[str, Any]] = defaultdict(
         lambda: {
@@ -33,39 +36,27 @@ def _calculate_local_analytics(fixtures_dir: Any) -> AnalyticsOverviewRead:
         }
     )
 
-    if fixtures_dir.exists():
-        for fixture_file in fixtures_dir.glob("*.json"):
-            try:
-                with open(fixture_file, encoding="utf-8") as f:
-                    data = json.load(f)
+    for session, interactions in parsed:
+        if session.mode.lower() == "replay":
+            total_replays += 1
+        if session.status.value == "passed":
+            passed_sessions += 1
 
-                total_sessions += 1
-                if data.get("mode") == "replay":
-                    total_replays += 1
+        for inter in interactions:
+            total_interactions += 1
+            tokens = inter.prompt_tokens + inter.completion_tokens
+            total_tokens += tokens
+            total_cost_usd += inter.cost_usd
+            if inter.latency_ms > 0:
+                latencies.append(inter.latency_ms)
 
-                for inter in data.get("interactions", []):
-                    total_interactions += 1
-                    p_tokens = inter.get("prompt_tokens", 0)
-                    c_tokens = inter.get("completion_tokens", 0)
-                    cost = inter.get("cost_usd", 0.0)
-                    lat = inter.get("latency_ms", 0.0)
-                    model = inter.get("model", "unknown")
-                    provider = inter.get("provider", "unknown")
-
-                    total_tokens += p_tokens + c_tokens
-                    total_cost_usd += cost
-                    if lat > 0:
-                        latencies.append(lat)
-
-                    entry = model_stats[model]
-                    entry["calls"] += 1
-                    entry["tokens"] += p_tokens + c_tokens
-                    entry["cost"] += cost
-                    entry["provider"] = provider
-                    if lat > 0:
-                        entry["latencies"].append(lat)
-            except Exception:
-                continue
+            entry = model_stats[inter.model]
+            entry["calls"] += 1
+            entry["tokens"] += tokens
+            entry["cost"] += inter.cost_usd
+            entry["provider"] = inter.provider
+            if inter.latency_ms > 0:
+                entry["latencies"].append(inter.latency_ms)
 
     top_models: list[ModelUsageStat] = []
     for model_name, info in model_stats.items():
@@ -76,7 +67,7 @@ def _calculate_local_analytics(fixtures_dir: Any) -> AnalyticsOverviewRead:
                 provider=info["provider"],
                 total_calls=info["calls"],
                 total_tokens=info["tokens"],
-                total_cost_usd=round(info["cost"], 4),
+                total_cost_usd=round(info["cost"], 6),
                 avg_latency_ms=round(avg_lat, 2),
             )
         )
@@ -96,16 +87,17 @@ def _calculate_local_analytics(fixtures_dir: Any) -> AnalyticsOverviewRead:
             avg_ms=round(avg_latency, 2),
         )
 
-    # In replay mode, estimated money saved equals the cost of skipped API calls
-    saved_usd = round(total_cost_usd * 0.95, 4) if total_replays > 0 else 0.0
+    success_rate = (passed_sessions / total_sessions * 100.0) if total_sessions > 0 else 100.0
+    # In replay mode, estimated money saved equals the recorded cost of replayed calls
+    saved_cost = sum(s.total_cost_usd for s, _ in parsed if s.mode.lower() == "replay")
 
     return AnalyticsOverviewRead(
         total_sessions=total_sessions,
         total_interactions=total_interactions,
         total_replays=total_replays,
-        estimated_cost_saved_usd=saved_usd,
+        estimated_cost_saved_usd=round(saved_cost, 6),
         total_tokens_recorded=total_tokens,
-        replay_success_rate=100.0,
+        replay_success_rate=round(success_rate, 1),
         average_latency_ms=round(avg_latency, 2),
         top_models=top_models,
         latency_distribution=latency_dist,
